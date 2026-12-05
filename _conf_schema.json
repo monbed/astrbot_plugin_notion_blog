@@ -1,0 +1,148 @@
+{
+  "notion_token": {
+    "type": "string",
+    "description": "Notion 集成密钥",
+    "hint": "在 Notion 开发者后台创建内部集成后得到的密钥。集成需要开启读取内容、插入内容、更新内容三项能力，并连接到博客数据库。",
+    "secret": true,
+    "default": ""
+  },
+  "database_id": {
+    "type": "string",
+    "description": "博客数据库 ID",
+    "hint": "NotionNext 的 NOTION_PAGE_ID。可以填 32 位 ID，也可以粘贴数据库页面的链接。",
+    "default": ""
+  },
+  "data_source_id": {
+    "type": "string",
+    "description": "数据源 ID",
+    "hint": "数据库只有一个数据源时留空。数据库包含多个数据源时必须填写，可选的 ID 会出现在工具返回的错误信息里。",
+    "default": ""
+  },
+  "api_base_url": {
+    "type": "string",
+    "description": "Notion API 地址",
+    "hint": "使用反向代理时改成代理地址，路径以 /v1 结尾。",
+    "default": "https://api.notion.com/v1"
+  },
+  "write_access_mode": {
+    "type": "string",
+    "description": "谁可以管理博客",
+    "options": ["admin", "allowlist", "all"],
+    "labels": ["AstrBot 管理员", "白名单用户", "所有用户"],
+    "subtitles": [
+      "AstrBot 全局配置里的管理员",
+      "“白名单用户 ID”里列出的用户",
+      "所有能与机器人对话的用户"
+    ],
+    "default": "admin"
+  },
+  "allowed_sender_ids": {
+    "type": "list",
+    "description": "白名单用户 ID",
+    "hint": "仅在选择“白名单用户”时生效。填写用户在消息平台上的 ID，不是群号。",
+    "default": []
+  },
+  "restrict_read": {
+    "type": "bool",
+    "description": "查询和阅读也需要管理权限",
+    "hint": "开启时，没有管理权限的用户不能通过机器人查看文章列表和正文。关闭后，所有用户都能查看，包括未发布的文章。",
+    "default": true
+  },
+  "manageable_types": {
+    "type": "list",
+    "description": "可管理的行类型",
+    "hint": "数据库 type 列的取值。插件只新建、修改、删除这些类型的行；其他类型（如 Menu、SubMenu、Notice、Config）只能查看。",
+    "default": ["Post", "Page"]
+  },
+  "default_status": {
+    "type": "string",
+    "description": "新文章的默认状态",
+    "hint": "必须是数据库 status 列里已有的选项。Published：发布；Invisible：不在列表显示，可凭链接访问；其他状态：站点不显示。",
+    "default": "Invisible"
+  },
+  "default_type": {
+    "type": "string",
+    "description": "新文章的默认类型",
+    "hint": "必须是数据库 type 列里已有的选项，并且在“可管理的行类型”之内。",
+    "default": "Post"
+  },
+  "default_category": {
+    "type": "string",
+    "description": "新文章的默认分类",
+    "hint": "留空表示不设置分类。",
+    "default": ""
+  },
+  "timezone": {
+    "type": "string",
+    "description": "时区",
+    "hint": "IANA 时区名，用于确定新文章的默认日期，以及判断文章日期是否在未来。",
+    "default": "Asia/Shanghai"
+  },
+  "blog_base_url": {
+    "type": "string",
+    "description": "博客站点地址",
+    "hint": "例如 https://blog.example.com。用于给出文章链接；站点刷新接口的地址默认由它推导。",
+    "default": ""
+  },
+  "post_url_prefix": {
+    "type": "string",
+    "description": "文章网址前缀",
+    "hint": "与 NotionNext 的 POST_URL_PREFIX 相同，支持 %year%、%month%、%day%、%category%。默认值 article 对应的文章地址是 /article/slug；站点没有前缀时留空。",
+    "default": "article"
+  },
+  "revalidate_token": {
+    "type": "string",
+    "description": "站点刷新密钥",
+    "hint": "与 NotionNext 部署环境里的 REVALIDATION_TOKEN 相同。填写后，插件改动文章时会让站点立即重新生成受影响的页面；留空则改动在站点下一次重新生成页面时生效。",
+    "secret": true,
+    "default": ""
+  },
+  "revalidate_url": {
+    "type": "string",
+    "description": "站点刷新接口地址",
+    "hint": "留空时使用“博客站点地址”加 /api/revalidate。",
+    "default": ""
+  },
+  "property_names": {
+    "type": "object",
+    "description": "数据库列名",
+    "hint": "各字段在 Notion 数据库里的列名，区分大小写。默认值是 NotionNext 的默认列名。",
+    "items": {
+      "title": {"type": "string", "description": "标题列", "default": "title"},
+      "type": {"type": "string", "description": "类型列", "default": "type"},
+      "status": {"type": "string", "description": "状态列", "default": "status"},
+      "slug": {"type": "string", "description": "slug 列", "default": "slug"},
+      "summary": {"type": "string", "description": "摘要列", "default": "summary"},
+      "category": {"type": "string", "description": "分类列", "default": "category"},
+      "date": {"type": "string", "description": "日期列", "default": "date"},
+      "tags": {"type": "string", "description": "标签列", "default": "tags"},
+      "password": {"type": "string", "description": "密码列", "default": "password"}
+    }
+  },
+  "max_results": {
+    "type": "int",
+    "description": "列表默认返回的文章数",
+    "default": 10,
+    "slider": {"min": 1, "max": 50, "step": 1}
+  },
+  "max_content_chars": {
+    "type": "int",
+    "description": "一次读取正文的字符数",
+    "hint": "超过这个长度的正文分多次读取。",
+    "default": 8000,
+    "slider": {"min": 1000, "max": 50000, "step": 1000}
+  },
+  "confirm_timeout_minutes": {
+    "type": "int",
+    "description": "删除请求的最长保留时间（分钟）",
+    "hint": "删除请求需要用户在下一条消息里确认；超过这个时间未确认的请求失效。",
+    "default": 10,
+    "slider": {"min": 1, "max": 60, "step": 1}
+  },
+  "request_timeout": {
+    "type": "int",
+    "description": "Notion 请求超时（秒）",
+    "default": 60,
+    "slider": {"min": 15, "max": 180, "step": 5}
+  }
+}
