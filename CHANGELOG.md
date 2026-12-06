@@ -2,6 +2,21 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式。
 
+## [1.1.0] - 2026-12-06
+
+### 新增
+
+- 随插件提供技能 `notion-blog`（`skills/notion-blog/SKILL.md`），补充工具定义里没有的规则。
+
+### 变更
+
+- `notion_blog_create` 不再接受 `icon`、`cover` 参数，这两项在新建后用 `notion_blog_update` 设置。
+- `notion_blog_list` 去掉 `ascending` 参数，升序改为在 `sort_by` 后加 `:asc`，例如 `date:asc`。
+
+### 优化
+
+- 精简 LLM 工具的说明和参数说明。工具定义的总大小由约 11.5 KB 降到约 8.0 KB。
+
 ## [1.0.0] - 2026-12-06
 
 ### 新增

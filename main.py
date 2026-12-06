@@ -750,7 +750,7 @@ class NotionBlogPlugin(Star):
     # ------------------------------------------------------------------
     @filter.llm_tool(name="notion_blog_overview")
     async def notion_blog_overview(self, event: AstrMessageEvent) -> str:
-        """查看博客数据库的整体情况：现有的分类、标签、状态选项，各状态文章数量，以及配置是否正常。写文章前想知道有哪些分类/标签可用，或者用户问博客概况、怀疑配置有问题时使用。"""
+        """查看博客概况：已有的分类、标签、状态选项，各状态文章数，数据库列的检查结果。"""
         return await self._guard(event, False, self._overview)
 
     async def _overview(self) -> str:
@@ -829,25 +829,25 @@ class NotionBlogPlugin(Star):
         date_from: str = "",
         date_to: str = "",
         sort_by: str = "date",
-        ascending: bool = False,
         limit: int = 0,
         cursor: str = "",
     ) -> str:
-        """列出或搜索博客文章。返回每篇的标题、类型、状态、日期、分类、标签、slug 和 page_id，站点显示的文章还带站点链接；不含正文。所有参数都可留空。
+        """列出或搜索文章，返回标题、类型、状态、日期、分类、标签、slug 和 page_id，不含正文。参数都可留空。
 
         Args:
-            keyword(string): 关键词，匹配标题、slug 或摘要中包含它的文章
-            status(string): 按状态筛选，必须是已有的状态选项，如 Published（已发布）、Invisible（不在列表显示但可凭链接访问）
-            post_type(string): 按类型筛选，如 Post、Page；留空只列出插件可管理的类型（默认是 Post 和 Page），填 all 则列出所有类型的行，包括菜单、公告、配置
-            category(string): 按分类筛选，必须是已有的分类名
-            tag(string): 按标签筛选，必须是已有的标签名
-            date_from(string): 只要文章日期在这一天及之后的，格式 YYYY-MM-DD
-            date_to(string): 只要文章日期在这一天及之前的，格式 YYYY-MM-DD
-            sort_by(string): 排序依据：date（文章日期，默认）、last_edited_time（最后修改时间）、created_time（创建时间）、title（标题）
-            ascending(boolean): true 为升序，默认 false 为降序
-            limit(number): 返回几篇，留空用插件配置的数量，最多 50
-            cursor(string): 翻页游标，填上一次结果末尾给出的值来取下一页；其他筛选和排序参数要与上一次相同
+            keyword(string): 匹配标题、slug 或摘要
+            status(string): 须是已有状态，如 Published
+            post_type(string): 如 Post、Page；留空只列可管理的类型，all 列全部
+            category(string): 须是已有分类
+            tag(string): 须是已有标签
+            date_from(string): 起始日期 YYYY-MM-DD
+            date_to(string): 结束日期 YYYY-MM-DD
+            sort_by(string): date（默认）、last_edited_time、created_time、title；降序，加 :asc 为升序
+            limit(number): 返回篇数，最多 50
+            cursor(string): 上次结果给出的翻页游标，其他参数与上次相同
         """
+        # "date:asc" sorts ascending; without a suffix the order is descending.
+        order, _, direction = str(sort_by or "").strip().lower().partition(":")
         return await self._guard(
             event,
             False,
@@ -859,8 +859,8 @@ class NotionBlogPlugin(Star):
                 tag=str(tag or "").strip(),
                 date_from=str(date_from or "").strip(),
                 date_to=str(date_to or "").strip(),
-                sort_by=str(sort_by or "").strip(),
-                ascending=_to_bool(ascending),
+                sort_by=order.strip(),
+                ascending=direction.strip() in ("asc", "ascending"),
                 limit=_to_int(limit, 0),
                 cursor=str(cursor or "").strip(),
             ),
@@ -978,12 +978,12 @@ class NotionBlogPlugin(Star):
         offset: int = 0,
         max_chars: int = 0,
     ) -> str:
-        """读取一篇文章的属性和 Markdown 正文。修改正文中已有的内容之前先读，以便原样复制要定位或替换的文字。
+        """读取文章属性和 Markdown 正文。修改已有正文前先读，以便原样复制文字。
 
         Args:
-            post(string): 要读的文章：page_id、Notion 链接、站点链接、slug 或标题（可以只给一部分）
-            offset(number): 从正文第几个字符开始读，默认 0；长文分段读取时按上一次结果的提示填写
-            max_chars(number): 本次最多返回多少字符的正文，留空用插件配置的数量
+            post(string): page_id、链接、slug 或标题（可只给一部分）
+            offset(number): 起始字符位置，分段读取时按上次结果的提示填
+            max_chars(number): 最多返回的正文字符数
         """
         return await self._guard(
             event,
@@ -1056,25 +1056,21 @@ class NotionBlogPlugin(Star):
         status: str = "",
         post_type: str = "",
         date: str = "",
-        icon: str = "",
-        cover: str = "",
         password: str = "",
     ) -> str:
-        """新建一篇博客文章或独立页面。status 留空时使用插件配置的默认状态；只有用户明确要求发布时才把 status 设为 Published。正文用 Markdown：块与块之间空一行；小节标题用 ## 和 ###，不要用一级标题重复文章标题；图片单独成段写成 ![说明](https://图片地址)；代码用 ``` 围栏并注明语言；不要写 HTML 标签，代码块以外的字面量 < 写成 \\<。
+        """新建文章或独立页面。用户明确要求发布时才把 status 设为 Published。图标和封面在新建后用 notion_blog_update 设置。正文用 Markdown：块之间空一行，不用一级标题重复文章标题，图片单独成段，不写 HTML 标签。
 
         Args:
             title(string): 标题，必填
-            content(string): Markdown 正文，可以留空
-            summary(string): 摘要，显示在站点的文章列表里
-            slug(string): 网址的最后一段，用小写英文单词加连字符，如 notion-api-guide；用户没有给出时根据标题拟一个；Page 类型必填
-            category(string): 分类，只能有一个；已有的分类里有合适的就用已有的
-            tags(array[string]): 标签列表；已有的标签里有合适的就用已有的
-            status(string): 状态，必须是数据库里已有的状态选项：Published 表示发布，Invisible 表示不在列表显示但可凭链接访问，其他状态站点不显示；留空用插件配置的默认状态
-            post_type(string): 类型：Post（文章）或 Page（独立页面）；留空用插件配置的默认类型
-            date(string): 文章日期，格式 YYYY-MM-DD，留空为今天；已发布的文章如果日期在未来，要到那一天才会出现在站点列表里
-            icon(string): 页面图标，一个 emoji 或图片的 http(s) 链接
-            cover(string): 封面图片的 http(s) 链接
-            password(string): 访问密码，留空表示不设密码
+            content(string): Markdown 正文
+            summary(string): 摘要
+            slug(string): 网址末段，小写英文加连字符，没给时按标题拟
+            category(string): 分类，优先用已有的
+            tags(array[string]): 标签，优先用已有的
+            status(string): 须是已有状态：Published 发布，Invisible 不列出但可凭链接访问，其他不显示；留空用默认
+            post_type(string): Post 或 Page（独立页面，须有 slug），留空用默认
+            date(string): YYYY-MM-DD，默认今天；已发布文章的日期在未来时到那天才列出
+            password(string): 访问密码
         """
         return await self._guard(
             event,
@@ -1089,8 +1085,6 @@ class NotionBlogPlugin(Star):
                 status=str(status or ""),
                 post_type=str(post_type or ""),
                 day=str(date or ""),
-                icon=str(icon or ""),
-                cover=str(cover or ""),
                 password=str(password or ""),
             ),
         )
@@ -1107,10 +1101,16 @@ class NotionBlogPlugin(Star):
         status: str,
         post_type: str,
         day: str,
-        icon: str,
-        cover: str,
         password: str,
     ) -> str:
+        """Create a post or a standalone page.
+
+        Icon and cover are not accepted here: they are set afterwards with
+        ``notion_blog_update``, which keeps this tool's definition small.
+        Type and password are written by the request that creates the row, so
+        a page is never listed as a post and a protected post is never stored
+        without its password.
+        """
         blog = await self._schema()
         title = title.strip()
         if not title:
@@ -1183,10 +1183,6 @@ class NotionBlogPlugin(Star):
             "parent": {"data_source_id": blog.id},
             "properties": properties,
         }
-        if icon.strip():
-            body["icon"] = self._icon_payload(icon)
-        if cover.strip():
-            body["cover"] = self._cover_payload(cover)
         content = _strip_title_heading(content, title).strip()
         if content:
             if len(content.encode("utf-8")) > MAX_MARKDOWN_BYTES:
@@ -1241,24 +1237,24 @@ class NotionBlogPlugin(Star):
         password: str = "",
         clear: list[str] | None = None,
     ) -> str:
-        """修改文章的属性，不改正文。发布和下线也用它：发布把 status 设为 Published；下线把 status 改成别的状态，Invisible 仍可凭链接访问，其他状态站点完全不显示。只填要改的参数，留空的保持不变；要清空某一项用 clear。
+        """修改文章属性，不改正文。发布把 status 设为 Published；下线改成其他状态（Invisible 仍可凭链接访问）。只填要改的参数；清空用 clear。
 
         Args:
-            post(string): 要修改的文章：page_id、Notion 链接、站点链接、slug 或标题（可以只给一部分）
+            post(string): page_id、链接、slug 或标题（可只给一部分）
             title(string): 新标题
             summary(string): 新摘要
-            slug(string): 新 slug；站点上显示的文章改 slug 后，原来的链接失效
+            slug(string): 新 slug，改后原链接失效
             category(string): 新分类
-            tags(array[string]): 用这组标签替换原有的全部标签
-            add_tags(array[string]): 在原有标签上增加这些标签
-            remove_tags(array[string]): 从原有标签里去掉这些标签
-            status(string): 新状态，必须是数据库里已有的状态选项
-            post_type(string): 新类型：Post 或 Page
-            date(string): 新日期，格式 YYYY-MM-DD
-            icon(string): 新图标，一个 emoji 或图片的 http(s) 链接
-            cover(string): 新封面图片的 http(s) 链接
-            password(string): 新的访问密码
-            clear(array[string]): 要清空的项目，可选 summary、category、tags、slug、date、password、icon、cover
+            tags(array[string]): 替换全部标签
+            add_tags(array[string]): 增加的标签
+            remove_tags(array[string]): 去掉的标签
+            status(string): 须是已有状态
+            post_type(string): Post 或 Page
+            date(string): YYYY-MM-DD
+            icon(string): emoji 或图片链接
+            cover(string): 封面图片链接
+            password(string): 新访问密码
+            clear(array[string]): 要清空的项：summary、category、tags、slug、date、password、icon、cover
         """
         return await self._guard(
             event,
@@ -1490,14 +1486,14 @@ class NotionBlogPlugin(Star):
         target: str = "",
         replace_all_matches: bool = False,
     ) -> str:
-        """修改文章正文。append、prepend、rewrite 不需要 target；其余方式的 target 必须从 notion_blog_read 读到的正文里原样复制。Markdown 写法同 notion_blog_create：块之间空一行，图片单独成段，不写 HTML 标签。
+        """修改文章正文。target 须从 notion_blog_read 读到的正文里原样复制。Markdown 写法同 notion_blog_create。
 
         Args:
-            post(string): 要修改的文章：page_id、Notion 链接、站点链接、slug 或标题（可以只给一部分）
-            mode(string): 操作方式：append 加到文末；prepend 加到开头；insert_after 插到 target 所在块之后；insert_before 插到 target 所在块之前；replace_text 把 target 这段文字换成 content，content 留空即删除这段文字；rewrite 用 content 替换整篇正文
-            content(string): 要写入的 Markdown；只有 replace_text 可以留空
-            target(string): insert_after 和 insert_before 时是定位用的锚点：从某个块的行首开始原样复制，带上 ## 或 - 之类的开头符号，并且在全文只出现一次；replace_text 时是要被替换的原文
-            replace_all_matches(boolean): 仅用于 replace_text：true 表示 target 出现多处时全部替换；默认 false，此时 target 出现多处会报错
+            post(string): page_id、链接、slug 或标题（可只给一部分）
+            mode(string): append 文末追加；prepend 开头插入；insert_after、insert_before 插到 target 所在块之后、之前；replace_text 把 target 换成 content（留空即删除）；rewrite 替换全文
+            content(string): 要写入的 Markdown
+            target(string): 插入时是锚点：从块的行首起（含 ## 或 - 等符号），全文唯一；replace_text 时是被替换的原文
+            replace_all_matches(boolean): replace_text 时替换所有出现；默认 false，多处出现会报错
         """
         return await self._guard(
             event,
@@ -1607,14 +1603,14 @@ class NotionBlogPlugin(Star):
         caption: str = "",
         after_text: str = "",
     ) -> str:
-        """把图片上传到 Notion 并用在文章里：插入正文，或设为封面、图标。用于用户在聊天里发来的图片（包括被引用消息里的图片），或需要转存到 Notion 的图片链接。可以长期访问的外链图片不需要这个工具，直接在正文 Markdown 里写 ![说明](https://图片地址) 即可。
+        """把聊天消息里的图片（含被引用的）或图片链接上传到 Notion，插入正文或设为封面、图标。可长期访问的外链图片直接写进正文即可。
 
         Args:
-            post(string): 目标文章：page_id、Notion 链接、站点链接、slug 或标题（可以只给一部分）
-            image_url(string): 图片的 http(s) 链接；留空则使用用户这条消息里附带的图片或被引用消息里的图片，插入正文时最多取前 5 张，设为封面或图标时只取第一张
-            usage(string): 用途：content 插入正文（默认）、cover 设为封面、icon 设为图标
-            caption(string): 图片说明，仅插入正文时使用
-            after_text(string): 仅插入正文时使用：把图片放在包含这段文字的那个顶层段落或标题之后，这段文字必须只出现在一个顶层块里；留空则放在文末
+            post(string): page_id、链接、slug 或标题（可只给一部分）
+            image_url(string): 图片链接；留空用消息里的图片（正文最多 5 张）
+            usage(string): content（默认）、cover 或 icon
+            caption(string): 图片说明，仅正文
+            after_text(string): 仅正文：插到包含这段文字的顶层段落或标题之后，须只匹配一个；留空放文末
         """
         return await self._guard(
             event,
@@ -1832,10 +1828,10 @@ class NotionBlogPlugin(Star):
 
     @filter.llm_tool(name="notion_blog_delete")
     async def notion_blog_delete(self, event: AstrMessageEvent, post: str = "") -> str:
-        """登记一条删除文章的请求。这一步不删除任何内容；调用后要告诉用户是哪一篇并询问是否确认，用户在下一条消息里同意后再调用 notion_blog_confirm_delete。如果用户只是不想让文章在站点上显示，用 notion_blog_update 修改状态即可，不需要删除。
+        """登记删除请求，这一步不删除。之后告诉用户是哪一篇并请其确认，用户在下一条消息同意后再调用 notion_blog_confirm_delete。只想让文章不显示时改用 notion_blog_update 改状态。
 
         Args:
-            post(string): 要删除的文章：page_id、Notion 链接、站点链接、slug 或标题（可以只给一部分）
+            post(string): page_id、链接、slug 或标题（可只给一部分）
         """
         return await self._guard(
             event, True, lambda: self._request_delete(event, str(post or ""))
@@ -1868,10 +1864,10 @@ class NotionBlogPlugin(Star):
     async def notion_blog_confirm_delete(
         self, event: AstrMessageEvent, page_id: str = ""
     ) -> str:
-        """执行之前用 notion_blog_delete 登记的删除，把文章移入 Notion 回收站。只有用户在登记之后的新消息里明确同意了才可以调用。
+        """执行已登记的删除，把文章移入 Notion 回收站。仅在用户于登记之后的新消息里明确同意后调用。
 
         Args:
-            page_id(string): 待删除文章的 page_id，用于核对，可留空
+            page_id(string): 用于核对，可留空
         """
         return await self._guard(
             event, True, lambda: self._confirm_delete(event, str(page_id or ""))
@@ -1922,7 +1918,7 @@ class NotionBlogPlugin(Star):
         """把文章从 Notion 回收站恢复。
 
         Args:
-            page_id(string): 要恢复的文章的 page_id 或 Notion 链接；留空则恢复当前用户在当前会话里最近一次通过本插件删除的那一篇
+            page_id(string): page_id 或 Notion 链接；留空恢复本会话最近删除的那篇
         """
         return await self._guard(
             event, True, lambda: self._restore(event, str(page_id or ""))
@@ -1966,11 +1962,11 @@ class NotionBlogPlugin(Star):
     async def notion_blog_refresh_site(
         self, event: AstrMessageEvent, post: str = "", full: bool = False
     ) -> str:
-        """让博客站点立即重新生成页面，使 Notion 里的改动在站点上显示。配置了站点刷新时，通过本插件做的修改已经自动刷新了受影响的页面，不需要再调用；用户直接在 Notion 里改了内容，或者反映站点没有更新时使用。
+        """让站点立即重新生成页面（需已配置站点刷新）。本插件的修改会自动刷新；用户直接在 Notion 里改了内容或反映站点没更新时使用。
 
         Args:
-            post(string): 只刷新这篇文章相关的页面：page_id、Notion 链接、站点链接、slug 或标题（可以只给一部分）；留空则刷新首页、归档页、分类索引页和标签索引页
-            full(boolean): true 表示清空站点的数据缓存并重新生成全站页面，耗时较长，只在用户明确要求全站刷新时使用
+            post(string): page_id、链接、slug 或标题（可只给一部分），只刷新这篇文章相关的页面；留空刷新首页和各列表页
+            full(boolean): true 重建全站，较慢，仅用户明确要求时用
         """
         return await self._guard(
             event, True, lambda: self._refresh(str(post or ""), _to_bool(full))

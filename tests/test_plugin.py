@@ -6,6 +6,7 @@ Run from the plugin directory (needs only the Python standard library):
 """
 
 import inspect
+import json
 import os
 import re
 import sys
@@ -36,6 +37,10 @@ site_mod = fakes.load("notion_blog.site")
 media_mod = fakes.load("notion_blog.media")
 errors_mod = fakes.load("notion_blog.errors")
 httpx = sys.modules["httpx"]
+
+# Upper bounds, in UTF-8 bytes, for the serialized LLM tool definitions.
+TOOL_BYTES_TOTAL = 8000
+TOOL_BYTES_EACH = 1500
 
 
 def make_plugin(notion: FakeNotion | None = None, **config):
@@ -187,10 +192,12 @@ class ListTests(PluginCase):
         self.assertIn("关于", text)
 
     async def test_sort_by_title_and_bad_date(self) -> None:
-        text = await self.plugin.notion_blog_list(
-            self.event, sort_by="title", ascending="true"
-        )
+        text = await self.plugin.notion_blog_list(self.event, sort_by="title:asc")
         self.assertLess(text.index("Notion API 入门"), text.index("Python 技巧"))
+        text = await self.plugin.notion_blog_list(self.event, sort_by="title")
+        self.assertLess(text.index("Python 技巧"), text.index("Notion API 入门"))
+        text = await self.plugin.notion_blog_list(self.event, sort_by="date:asc")
+        self.assertLess(text.index("关于"), text.index("Python 技巧"))
         text = await self.plugin.notion_blog_list(self.event, date_from="上周")
         self.assertIn("YYYY-MM-DD", text)
 
@@ -320,25 +327,76 @@ class CreateTests(PluginCase):
         self.assertNotIn("markdown", body)
         self.assertNotIn("markdown_version", body)
 
-    async def test_publish_with_icon_cover_password_and_date(self) -> None:
+    async def test_publish_with_a_future_date(self) -> None:
         text = await self.plugin.notion_blog_create(
             self.event,
             title="发布",
             slug="go-live",
             status="published",
             date="2099/01/02",
-            icon="🚀",
-            cover="https://example.com/c.png",
-            password="pw",
         )
         page = next(iter(self.notion.pages.values()))
         self.assertEqual(self.notion.value_of(page["id"], "status"), "Published")
         self.assertEqual(self.notion.value_of(page["id"], "date"), "2099-01-02")
+        self.assertIn("定时发布", text)
+
+    async def test_password_is_stored_by_the_request_that_creates_the_post(self) -> None:
+        text = await self.plugin.notion_blog_create(
+            self.event, title="加密", slug="secret", status="Published", password="pw"
+        )
+        body = self.notion.last_call("POST", "/pages")["json"]
+        self.assertEqual(
+            body["properties"]["password"]["rich_text"][0]["text"]["content"], "pw"
+        )
+        page_id = next(iter(self.notion.pages))
+        self.assertEqual(self.notion.value_of(page_id, "password"), "pw")
+        self.assertEqual(self.notion.count_calls("PATCH", f"/pages/{page_id}"), 0)
+        self.assertIn("密码保护: 是", text)
+        self.assertNotIn("pw", text)
+
+    async def test_icon_and_cover_are_set_after_creation(self) -> None:
+        await self.plugin.notion_blog_create(self.event, title="新文章", slug="new")
+        page = next(iter(self.notion.pages.values()))
+        await self.plugin.notion_blog_update(
+            self.event,
+            post=page["id"],
+            icon="🚀",
+            cover="https://example.com/c.png",
+        )
         self.assertEqual(page["icon"]["emoji"], "🚀")
         self.assertEqual(page["cover"]["external"]["url"], "https://example.com/c.png")
-        self.assertIn("定时发布", text)
-        self.assertIn("密码保护: 是", text)
-        self.assertNotIn("pw\n", text)
+
+    async def test_standalone_page_is_created_by_one_request(self) -> None:
+        text = await self.plugin.notion_blog_create(
+            self.event, title="关于", slug="about", post_type="page", status="Published"
+        )
+        self.assertIn("已创建页面", text)
+        page_id = next(iter(self.notion.pages))
+        self.assertEqual(self.notion.value_of(page_id, "type"), "Page")
+        self.assertEqual(self.notion.value_of(page_id, "status"), "Published")
+        self.assertEqual(self.notion.count_calls("POST", "/pages"), 1)
+        self.assertEqual(self.notion.count_calls("PATCH", f"/pages/{page_id}"), 0)
+
+    async def test_type_can_be_changed_afterwards(self) -> None:
+        await self.plugin.notion_blog_create(self.event, title="关于", slug="about")
+        page_id = next(iter(self.notion.pages))
+        self.assertEqual(self.notion.value_of(page_id, "type"), "Post")
+        text = await self.plugin.notion_blog_update(
+            self.event, post=page_id, post_type="page"
+        )
+        self.assertEqual(self.notion.value_of(page_id, "type"), "Page")
+        self.assertIn("类型: Post → Page", text)
+
+    async def test_default_type_from_the_plugin_configuration(self) -> None:
+        plugin, notion = make_plugin(default_type="Page")
+        text = await plugin.notion_blog_create(self.event, title="关于")
+        self.assertIn("必须有 slug", text)
+        text = await plugin.notion_blog_create(self.event, title="关于", slug="about")
+        self.assertIn("已创建页面", text)
+        plugin, notion = make_plugin(default_type="Menu")
+        text = await plugin.notion_blog_create(self.event, title="导航", slug="nav")
+        self.assertIn("不创建 Menu", text)
+        self.assertEqual(notion.count_calls("POST", "/pages"), 0)
 
     async def test_tags_given_as_one_string(self) -> None:
         await self.plugin.notion_blog_create(
@@ -358,7 +416,6 @@ class CreateTests(PluginCase):
             (dict(title="A", slug="https://x.com/a"), "不能是链接"),
             (dict(title="A", slug="a b"), "不能包含空格"),
             (dict(title="A", slug="a", date="明天"), "YYYY-MM-DD"),
-            (dict(title="A", slug="a", cover="封面.png"), "http(s)"),
             (dict(title="A", slug="a", category="a,b"), "英文逗号"),
         ]
         for arguments, expected in cases:
@@ -382,12 +439,13 @@ class CreateTests(PluginCase):
         self.assertIn("已创建文章", text)
         # Without a prefix, posts and pages share one namespace.
         plugin, _ = make_plugin(self.notion, post_url_prefix="")
-        text = await plugin.notion_blog_create(
-            self.event, title="C", slug="about", post_type="Page"
-        )
-        self.assertIn("已经被《关于》使用", text)
         text = await plugin.notion_blog_create(self.event, title="D", slug="about")
+        self.assertIn("已经被《关于》使用", text)
         self.assertIn("两者的网址会相同", text)
+        # A page cannot take the URL of another page either.
+        pages, _ = make_plugin(self.notion, default_type="Page")
+        text = await pages.notion_blog_create(self.event, title="C", slug="about")
+        self.assertIn("已经被《关于》使用", text)
 
     async def test_future_date_note_only_for_published_posts(self) -> None:
         text = await self.plugin.notion_blog_create(
@@ -396,8 +454,9 @@ class CreateTests(PluginCase):
         self.assertNotIn("定时发布", text)
 
     async def test_notion_validation_message_reaches_the_model(self) -> None:
-        text = await self.plugin.notion_blog_create(
-            self.event, title="A", slug="a", icon="not-an-emoji"
+        page = self.notion.add_page("A", slug="a")
+        text = await self.plugin.notion_blog_update(
+            self.event, post=page, icon="not-an-emoji"
         )
         self.assertIn("Notion 拒绝了这次请求", text)
         self.assertIn("icon.emoji should be an emoji", text)
@@ -495,6 +554,7 @@ class UpdateTests(PluginCase):
             (dict(post=self.page, clear=["title"]), "不能清空"),
             (dict(post=self.page, summary="x", clear=["summary"]), "不能同时"),
             (dict(post=self.page, post_type="Config"), "不把文章改成 Config"),
+            (dict(post=self.page, cover="封面.png"), "http(s)"),
         ]
         for arguments, expected in cases:
             text = await self.plugin.notion_blog_update(self.event, **arguments)
@@ -1147,6 +1207,89 @@ class ToolRegistrationTests(unittest.TestCase):
             for name in names:
                 default = signature.parameters[name].default
                 self.assertIsNot(default, inspect.Parameter.empty, name)
+
+    def test_tool_definitions_stay_small(self) -> None:
+        """Some agent runtimes cap the combined size of all tool definitions.
+
+        The size is measured on the MCP ``tools/list`` shape (name,
+        description, inputSchema) built from the docstrings the same way
+        AstrBot's ``llm_tool`` decorator builds its schema.
+        """
+        sizes = {}
+        for _, tool in inspect.getmembers(main.NotionBlogPlugin):
+            if not hasattr(tool, "llm_tool_name"):
+                continue
+            head, _, args = inspect.cleandoc(tool.__doc__ or "").partition("\nArgs:")
+            properties = {}
+            for name, kind, text in re.findall(
+                r"^\s*(\w+)\(([^)]+)\): (.+)$", args, flags=re.MULTILINE
+            ):
+                nested = re.fullmatch(r"(\w+)\[(\w+)\]", kind)
+                properties[name] = {
+                    "type": nested.group(1) if nested else kind,
+                    "description": text,
+                }
+                if nested:
+                    properties[name]["items"] = {"type": nested.group(2)}
+            definition = {
+                "name": tool.llm_tool_name,
+                "description": head.strip(),
+                "inputSchema": {"type": "object", "properties": properties},
+            }
+            encoded = json.dumps(definition, ensure_ascii=False).encode("utf-8")
+            sizes[tool.llm_tool_name] = len(encoded)
+        self.assertLessEqual(sum(sizes.values()), TOOL_BYTES_TOTAL, sizes)
+        self.assertLessEqual(max(sizes.values()), TOOL_BYTES_EACH, sizes)
+
+
+class SkillTests(unittest.TestCase):
+    """The bundled skill holds the rules the tool definitions leave out."""
+
+    def setUp(self) -> None:
+        self.directory = fakes.ROOT / "skills" / "notion-blog"
+        self.text = (self.directory / "SKILL.md").read_text(encoding="utf-8")
+
+    def test_frontmatter_names_the_skill_and_describes_it(self) -> None:
+        # AstrBot takes the skill name from the directory and lists the
+        # description from the frontmatter in the system prompt.
+        self.assertRegex(self.directory.name, r"^[\w.-]+$")
+        match = re.match(r"---\n(.*?)\n---\n", self.text, flags=re.DOTALL)
+        self.assertIsNotNone(match)
+        fields = dict(
+            line.split(": ", 1) for line in match.group(1).splitlines() if line
+        )
+        self.assertEqual(fields["name"], self.directory.name)
+        description = fields["description"].strip('"')
+        self.assertGreater(len(description), 20)
+        self.assertNotIn('"', description)
+        self.assertNotIn("`", description)
+
+    def test_skill_agrees_with_the_tool_definitions(self) -> None:
+        tools = {
+            tool.llm_tool_name: tool
+            for _, tool in inspect.getmembers(main.NotionBlogPlugin)
+            if hasattr(tool, "llm_tool_name")
+        }
+        # Properties that can only be set through notion_blog_update.
+        create = inspect.signature(tools["notion_blog_create"]).parameters
+        update = inspect.signature(tools["notion_blog_update"]).parameters
+        for name in ("icon", "cover"):
+            self.assertNotIn(name, create)
+            self.assertIn(name, update)
+            self.assertIn(f"{name}=", self.text)
+        # Type and password are written by the request that creates the row.
+        self.assertIn("post_type", create)
+        self.assertIn("password", create)
+        # Every tool and every ``name=`` argument the skill mentions exists.
+        for name in re.findall(r"notion_blog_[a-z_]+", self.text):
+            self.assertIn(name, tools)
+        known = {
+            name
+            for tool in tools.values()
+            for name in inspect.signature(tool).parameters
+        }
+        for name in re.findall(r"\b([a-z_]+)=", self.text):
+            self.assertIn(name, known)
 
 
 if __name__ == "__main__":

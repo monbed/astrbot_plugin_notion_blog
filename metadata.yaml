@@ -1,8 +1,8 @@
 name: astrbot_plugin_notion_blog
 display_name: NotionNext Blog Manager
-desc: 用自然语言管理 NotionNext 博客：查找、阅读、新建、修改、发布、下线、删除和恢复文章，上传图片，刷新站点。插件只提供 LLM 工具，不注册指令。
+desc: 用自然语言管理 NotionNext 博客：查找、阅读、新建、修改、发布、下线、删除和恢复文章，上传图片，刷新站点。插件提供 LLM 工具和一个技能，不注册指令。
 short_desc: 用自然语言管理 NotionNext 博客
-version: "1.0.0"
+version: "1.1.0"
 author: monbed
 astrbot_version: ">=4.30.0"
 repo: "https://github.com/monbed/astrbot_plugin_notion_blog"

@@ -1,6 +1,6 @@
 # NotionNext Blog Manager (astrbot_plugin_notion_blog)
 
-在 AstrBot 中用自然语言管理 [NotionNext](https://github.com/notionnext-org/NotionNext) 博客。插件通过 Notion 官方 API 读写博客数据库，只向模型提供工具，不注册指令。
+在 AstrBot 中用自然语言管理 [NotionNext](https://github.com/notionnext-org/NotionNext) 博客。插件通过 Notion 官方 API 读写博客数据库，向模型提供工具和一个技能，不注册指令。
 
 ![logo](logo.png)
 
@@ -8,13 +8,14 @@
 
 - 查找：按关键词、状态、类型、分类、标签、日期范围列出文章，支持排序和翻页。
 - 阅读：读取文章属性和 Markdown 正文，长文分段读取。
-- 新建：创建文章或独立页面，同时写入属性和正文。
+- 新建：创建文章或独立页面，同时写入标题、摘要、slug、分类、标签、状态、类型、日期、访问密码和正文。图标和封面在新建后通过修改属性设置。
 - 修改属性：标题、摘要、slug、分类、标签、状态、类型、日期、图标、封面、访问密码。标签可以整体替换，也可以单独增减。摘要、分类、标签、slug、日期、密码、图标、封面可以清空。发布和下线通过修改状态完成。
 - 修改正文：追加到文末、插入到开头、插入到指定块之前或之后、替换一段文字、替换整篇正文。
 - 图片：把聊天消息里的图片、被引用消息里的图片或图片链接上传到 Notion，插入正文或设为封面、图标。
 - 删除与恢复：删除需要用户在下一条消息里确认，文章移入 Notion 回收站，可以恢复。
 - 站点刷新：改动文章后调用 NotionNext 的 `/api/revalidate` 重新生成受影响的页面。
 - 概况：列出数据库现有的分类、标签、状态选项和各状态的行数，并检查各列能否被 NotionNext 读取。
+- 技能：随插件提供 `notion-blog` 技能，补充工具定义里没有的规则。
 
 文章可以用 page_id、Notion 链接、站点链接、slug 或标题（可以是标题的一部分）指代。匹配到多篇时，工具返回候选列表。
 
@@ -138,6 +139,22 @@ NotionNext 根据 `status` 列决定一行是否显示：
 
 管理权限由 `write_access_mode` 决定。`restrict_read` 开启时，读权限与管理权限相同；关闭时，所有用户都有读权限。
 
+11 个工具的定义合计约 8.0 KB（按 MCP `tools/list` 的格式、UTF-8 编码计算）。
+
+### 技能
+
+插件目录下的 `skills/notion-blog/SKILL.md` 会被 AstrBot 加载为技能 `notion-blog`，可以在 WebUI 的技能列表中启用或停用。
+
+技能只包含工具定义里没有的内容：
+
+- 给新文章设置图标和封面的步骤。
+- 各状态在站点上的效果，分类和标签选项的新建规则。
+- slug 的规则。
+- 正文 Markdown 写法和正文锚点的取法。
+- 支持的图片格式和大小上限。
+
+AstrBot 把技能的名称和简介写入系统提示词，正文由模型按需读取。读取正文需要模型有读取文件的工具；没有时模型只能看到简介。设置图标和封面的步骤在简介里完整给出。
+
 ### 删除流程
 
 1. `notion_blog_delete` 登记请求，不删除任何内容。
@@ -147,6 +164,7 @@ NotionNext 根据 `status` 列决定一行是否显示：
 
 ## 注意事项
 
+- `notion_blog_create` 不接受图标和封面，这两项在新建后用 `notion_blog_update` 设置。
 - 新建文章时不指定它在数据库中的位置：Notion API 不接受数据库行的 `position` 参数，行的显示顺序由数据库视图的排序决定。
 - `status`、`type`、`category` 列必须是 Select 类型。NotionNext 不能读取 Notion 的 Status 类型；状态列为该类型时，站点不显示任何文章。
 - 写入状态或类型时，值必须是数据库中已有的选项，插件不会新建选项。分类和标签中不存在的选项会被新建。
@@ -170,6 +188,9 @@ astrbot_plugin_notion_blog/
 │   ├── schema.py           # 列映射、属性读写、查询过滤器
 │   ├── site.py             # NotionNext 文章路径、站点刷新
 │   └── media.py            # 图片格式识别、下载
+├── skills/
+│   └── notion-blog/
+│       └── SKILL.md        # 随插件提供的技能
 ├── tests/
 │   ├── fakes.py            # 替身 Notion 服务
 │   └── test_plugin.py
